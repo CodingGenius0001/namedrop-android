@@ -108,6 +108,7 @@ class NameDropBeacon(
     }
 
     fun stop() {
+        if (job?.isActive == true) engine.log("NameDrop beacon off (DapTap left the screen)")
         job?.cancel()
         job = null
         setReader(false)

@@ -582,10 +582,11 @@ class TapEngine(
     fun onNdefRefused() {
         val now = SystemClock.elapsedRealtime()
         refusedThisActivation = true
-        if (now - lastRefusalLogAt > 2_000) {
-            log("turned the tag read away so the iPhone moves on to NameDrop")
-            mark("refused")
-        }
+        if (now - lastRefusalLogAt > 2_000) mark("refused")
+        // Every refusal, with when our NameDrop frames went out: an iPhone that never starts NameDrop shows only here.
+        val n = refusals.count
+        val bursts = beaconHistory?.invoke()
+        later { log("turned the tag read away so the iPhone moves on to NameDrop (refusal $n${bursts?.let { "; frames sent $it" } ?: ""})") }
         lastRefusalLogAt = now
     }
 

@@ -28,6 +28,15 @@ class NameDropServerTest {
         assertEquals(listOf("1.3.6.1.5.5.7.3.1", "1.3.6.1.5.5.7.3.2"), cert.extendedKeyUsage)
     }
 
+    @Test fun `a body is complete once its content-length has arrived`() {
+        fun h(v: String?) = listOfNotNull(java.util.AbstractMap.SimpleEntry(":path", "/Ask"), v?.let { java.util.AbstractMap.SimpleEntry("content-length", it) })
+        assertTrue(NameDropServer.complete(h("4166"), 4166))
+        assertTrue(!NameDropServer.complete(h("4166"), 4165))
+        assertTrue("unknown length waits for the end of the stream", !NameDropServer.complete(h(null), 4166))
+        assertTrue(!NameDropServer.complete(h("junk"), 10))
+        assertTrue(!NameDropServer.complete(h("0"), 0))
+    }
+
     @Test fun `varints round-trip`() {
         for (v in listOf(0L, 37L, 63L, 64L, 15293L, 16383L, 16384L, 494878333L, 1L shl 40)) {
             assertEquals(v, NameDropServer.readVarint(ByteArrayInputStream(NameDropServer.varint(v))))
