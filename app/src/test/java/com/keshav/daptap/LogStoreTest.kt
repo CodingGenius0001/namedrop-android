@@ -42,4 +42,13 @@ class LogStoreTest {
         assertEquals(listOf("kept", "new"), all.map { it.substringAfter("  ") })
         assertEquals(listOf(2L, 3L), all.map { LogStore.seqOf(it) })
     }
+
+    @Test fun numbersCarryOnAboveWhatWasUploadedOnceEveryLineHasExpired() {
+        val d = dir()
+        val old = LocalDateTime.now().minusHours(97).format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss.SSS"))
+        File(d, "tap-log.txt").writeText("5000\t$old  expired\n")
+        val store = LogStore(d) { 5000 }
+        store.append("a new tap")
+        assertEquals(listOf(5001L), store.since(5000).map { LogStore.seqOf(it) })
+    }
 }

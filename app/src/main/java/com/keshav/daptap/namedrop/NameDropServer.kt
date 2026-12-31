@@ -37,6 +37,8 @@ class NameDropServer(
     private val log: (String) -> Unit,
     /** A socket that can use the Apple link (see the applink package) and how it does; else we bind our own. */
     private val linkSocket: () -> Pair<DatagramSocket, String>? = { null },
+    /** How the socket should reach the link right now (what [linkSocket] would say), or null when nothing can. */
+    private val wantedPath: () -> String? = { null },
     /** An iPhone finished the QUIC/TLS handshake with us. */
     /** Returns the swap this connection belongs to, handed back in [onFinished]. */
     private val onConnected: () -> Int = { 0 },
@@ -49,11 +51,20 @@ class NameDropServer(
 ) {
     private var connector: ServerConnector? = null
     private var socket: DatagramSocket? = null
+    /** How the running server's socket reaches the link; null for a plain socket, which can't answer an iPhone. */
+    private var path: String? = null
     private val workers = Executors.newCachedThreadPool { r -> Thread(r, "daptap-namedrop-h3").apply { isDaemon = true } }
 
     @Synchronized
     fun start(): Boolean {
-        if (connector != null) return true
+        if (connector != null) {
+            // A server that opened its socket before the link was set up (or while an old helper held the port) can
+            // hear an iPhone but never answer it. Reopen it, unless someone is mid-exchange.
+            val wanted = runCatching { wantedPath() }.getOrNull()
+            if (wanted == null || wanted == path || live.isNotEmpty()) return true
+            log("NameDrop server: was ${path ?: "without the iPhone link"}, reopening $wanted")
+            stop()
+        }
         return runCatching {
             // kwik waits up to 30 s for connections to close on shutdown; a half-open one (an iPhone that walked
             // away) would hold that long. One second is plenty here.
@@ -88,6 +99,7 @@ class NameDropServer(
             c.registerApplicationProtocol("h3", Factory())
             c.start()
             socket = s
+            path = link?.second
             connector = c
             log("NameDrop server listening on UDP $PORT (${link?.second ?: "no iPhone link"})")
             warmUp(certDer)
@@ -100,7 +112,7 @@ class NameDropServer(
     /** Stops the server. Closing waits (briefly) for connections to wind down, so call it off the main thread. */
     fun stop() {
         val c: ServerConnector?; val sock: DatagramSocket?
-        synchronized(this) { c = connector; sock = socket; connector = null; socket = null }
+        synchronized(this) { c = connector; sock = socket; connector = null; socket = null; path = null }
         runCatching { c?.close() }
         runCatching { sock?.close() }
     }
@@ -285,6 +297,8 @@ class NameDropServer(
     /** Our own socket on the NameDrop port when there's no iPhone link: sends that fail don't stop the server. */
     private class PlainSocket(private val log: (String) -> Unit) : DatagramSocket(null as java.net.SocketAddress?) {
         @Volatile private var failures = 0
+        private val steady = SteadyReceive(this, log)
+        override fun receive(p: DatagramPacket) = steady.run { super.receive(p) }
         override fun send(p: DatagramPacket) {
             try {
                 super.send(p)

@@ -3,6 +3,7 @@ package com.keshav.daptap.applink
 import android.net.Network
 import android.os.ParcelFileDescriptor
 import com.keshav.daptap.namedrop.NameDropServer
+import com.keshav.daptap.namedrop.SteadyReceive
 import java.io.IOException
 import java.net.BindException
 import java.net.DatagramPacket
@@ -21,9 +22,15 @@ import java.util.concurrent.atomic.AtomicInteger
 class DirectLink(
     private val traffic: LinkTraffic,
     private val log: (String) -> Unit,
-    /** Android refused to let DapTap onto the link, with the error it gave. */
-    private val onDenied: (String) -> Unit,
+    /** Android refused to let DapTap onto the link (its network handle), with the error it gave. */
+    private val onDenied: (Long, String) -> Unit,
+    /** Tying the socket to a link worked. */
+    private val onBound: () -> Unit,
 ) {
+    /** Called when a send failed with the link up: the socket needs tying to the link again (at most every [SEND_REPAIR_MS]). */
+    @Volatile var onSendFailed: (() -> Unit)? = null
+    @Volatile private var lastRepairAt = 0L
+
     /** Called (on the receive thread, so it must not block) when an iPhone we haven't heard from starts talking. */
     @Volatile var onNewPeer: ((InetSocketAddress) -> Unit)? = null
 
@@ -63,10 +70,11 @@ class DirectLink(
             // it to the network ties ours, and taking it doesn't need the lock.
             val pfd = ParcelFileDescriptor.fromDatagramSocket(s) ?: throw IOException("socket has no descriptor")
             pfd.use { network.bindSocket(it.fileDescriptor) }
+            onBound()
             "bound directly to network ${network.networkHandle} (interface index $linkIndex)"
         }.getOrElse { e ->
             val error = "${e.javaClass.simpleName}: ${e.message}"
-            if (DENIED.containsMatchIn(error)) onDenied(error)
+            if (DENIED.containsMatchIn(error)) onDenied(network.networkHandle, error)
             "couldn't bind directly to network ${network.networkHandle}: $error"
         }
     }
@@ -107,6 +115,8 @@ class DirectLink(
                 // kwik treats a send exception as fatal for the whole server; a lost datagram is just a lost datagram.
                 val n = failed.incrementAndGet()
                 if (n == 1 || n % 50 == 0) log("iPhone link: couldn't send to ${p.socketAddress} ($n so far: ${e.message})")
+                val now = System.nanoTime() / 1_000_000
+                if (network != null && now - lastRepairAt > SEND_REPAIR_MS) { lastRepairAt = now; runCatching { onSendFailed?.invoke() } }
             }
         }
 
@@ -122,8 +132,10 @@ class DirectLink(
             return DatagramPacket(p.data, p.offset, p.length, Inet6Address.getByAddress(null, dst.address, index), p.port)
         }
 
+        private val steady = SteadyReceive(this, log)
+
         override fun receive(p: DatagramPacket) {
-            super.receive(p)
+            steady.run { super.receive(p) }
             received.incrementAndGet()
             traffic.received()
             val from = p.socketAddress as? InetSocketAddress ?: return
@@ -137,6 +149,7 @@ class DirectLink(
     private companion object {
         const val BIND_ATTEMPTS = 15
         const val BIND_RETRY_MS = 100L
+        const val SEND_REPAIR_MS = 300L
         val DENIED = Regex("EPERM|EACCES")
     }
 }

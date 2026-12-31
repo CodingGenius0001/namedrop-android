@@ -128,7 +128,11 @@ class TapEngine(
     @Volatile private var refusedThisActivation = false
     /** RESUMED arrived; Quick Share opens the moment the NFC link drops. */
     @Volatile private var pendingAppleLinkAt = -1_000_000L
-    /** Set by the app: whether the iPhone link helper can carry a swap right now (see AppleLink). */
+    /** Set by the app: how the NameDrop server should reach the Apple link right now, or null. */
+    @Volatile var linkPath: () -> String? = { null }
+    /** Set by the app: the Apple link is up already (left over from a swap moments ago). */
+    @Volatile var appleLinkAlreadyUp: () -> Boolean = { false }
+    /** Set by the app: whether the iPhone link can carry a swap right now (blocking; IO only; see AppleLink). */
     @Volatile var appleLinkReady: () -> Boolean = { false }
     /** Set by the app: whether the Wi-Fi switch is on (null if unknown). The Apple link is Wi-Fi Aware. */
     @Volatile var wifiRadioOn: () -> Boolean? = { null }
@@ -159,6 +163,7 @@ class TapEngine(
             com.keshav.daptap.namedrop.Exchange(id.uuidString, ::nameDropCard, ::onNameDropCard, ::log),
             ::log,
             linkSocket = { linkSocketProvider?.invoke() },
+            wantedPath = { linkPath() },
             onConnected = { onIphoneConnected(); swapId },
             onRequest = { path -> mark(path.trim('/').lowercase()) },
             onFinished = { why, id -> if (id == swapId) finishAppleLink(why) else log("NameDrop: an earlier connection ended ($why); ignored") },
@@ -441,7 +446,14 @@ class TapEngine(
     }
 
     private fun bringUpAppleLink() {
-        if (!appleLinkReady()) {
+        scope.launch {
+            val ready = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { runCatching { appleLinkReady() }.getOrDefault(false) }
+            if (appleLinkStartedAt == 0L) openAppleLink(ready)
+        }
+    }
+
+    private fun openAppleLink(ready: Boolean) {
+        if (!ready) {
             // Without the iPhone link, replies can't reach the iPhone (broadcast replies were tested and fail): don't
             // open Quick Share for nothing. Say what's missing and try to start the helper for the next tap.
             log("NameDrop: the iPhone link isn't running, so the swap can't finish; starting it for the next tap")
@@ -449,12 +461,16 @@ class TapEngine(
             startAppleLink()
             return
         }
+        // Up, and on the right socket, before the iPhone's first packet.
+        startNameDropServer()
         swapId++
         runCatching { onSwapActive?.invoke(true) }
         appleLinkStartedAt = SystemClock.elapsedRealtime()
         appleLinkUpAt = 0L
         iphoneConnectedAt = 0L
         mark("quickshare")
+        // A second tap soon after the first can find the link still up; no "network appeared" event comes then.
+        if (runCatching { appleLinkAlreadyUp() }.getOrDefault(false)) onAppleLinkUp()
         // Quick Share only raises the Apple link while it's on screen. DapTap covers it with its own view so the
         // user never sees Quick Share; without the overlay permission Quick Share stays visible until the swap ends.
         val covered = runCatching { feedback.coverAppleLink(true) }.getOrDefault(false)
@@ -462,7 +478,13 @@ class TapEngine(
         val opened = runCatching { feedback.launchQuickShare(prefs.card.value, null) }.getOrDefault(false)
         log(if (opened) "opened Quick Share to bring up the Apple link (${if (covered) "covered by DapTap" else "no overlay permission: Quick Share stays visible"})"
             else "couldn't open Quick Share for the Apple link")
-        if (!opened) { appleLinkStartedAt = 0L; uncover(); return }
+        if (!opened) {
+            appleLinkStartedAt = 0L
+            runCatching { onSwapActive?.invoke(false) }
+            uncover()
+            _events.tryEmit("Quick Share didn't open, so the iPhone can't connect. Try the tap again.")
+            return
+        }
         // Give up (and come back to DapTap) if the link or the iPhone never shows: the user walked away, or the
         // iPhone took Receive Only and never connected. Once connected, the iPhone's Share tap can take a while.
         appleLinkWatchdog?.cancel()

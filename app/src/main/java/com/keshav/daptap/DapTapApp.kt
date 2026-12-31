@@ -53,7 +53,7 @@ class DapTapApp : Application() {
         updater = com.keshav.daptap.update.Updater(this, BuildConfig.WEB_BASE)
         reportLastCrash()
         // Testing mode keeps the tap log on disk for 96 hours, so it outlives DapTap's process and ntfy's cache.
-        val logStore = com.keshav.daptap.diag.LogStore(filesDir)
+        val logStore = com.keshav.daptap.diag.LogStore(filesDir) { com.keshav.daptap.diag.LogUploader.uploadedSeq(this) }
         engine.logSink = { line -> if (prefs.settings.value.testingMode) logStore.append(line) }
         logUploader = com.keshav.daptap.diag.LogUploader(this, BuildConfig.RELAY_BASE, logStore, engine.log,
             prefs.settings.map { it.testingMode }) {
@@ -77,17 +77,16 @@ class DapTapApp : Application() {
         engine.linkSocketProvider = {
             when {
                 !appleLink.supported || !appleLink.enabled -> null
-                appleLink.isDirect -> appleLink.directSocket() to "directly on the Apple link"
+                appleLink.isDirect -> appleLink.directSocket() to com.keshav.daptap.applink.AppleLink.PATH_DIRECT
                 // The state says whether the helper is up without a round trip; a quick ping covers a stale state.
                 appleLink.state.value.phase == com.keshav.daptap.applink.AppleLink.Phase.RUNNING || appleLink.helper.ping(150) != null ->
-                    appleLink.helper.relaySocket() to "through the iPhone link helper"
+                    appleLink.helper.relaySocket() to com.keshav.daptap.applink.AppleLink.PATH_HELPER
                 else -> null
             }
         }
-        engine.appleLinkReady = {
-            appleLink.supported && appleLink.enabled &&
-                (appleLink.isDirect || appleLink.state.value.phase == com.keshav.daptap.applink.AppleLink.Phase.RUNNING)
-        }
+        engine.linkPath = { appleLink.path() }
+        engine.appleLinkReady = { appleLink.readyForSwap() }
+        engine.appleLinkAlreadyUp = { currentPeerNetwork != null }
         engine.startAppleLink = {
             scope.launch { if (appleLink.supported && appleLink.enabled && appleLink.paired && appleLink.canToggleWirelessDebugging) appleLink.start() }
         }
@@ -168,7 +167,7 @@ class DapTapApp : Application() {
                 // Once the iPhone has connected, the path works: leave the socket alone. Every failed tap on
                 // 1.0.34-1.0.38 had a repeat bind land mid-exchange (the +3400 ms one) and stalled around it;
                 // the one that worked was done before it. A new helper or a new link still binds.
-                if (iphoneConnected && why != "link up" && why != "new helper") {
+                if (iphoneConnected && why != "link up" && why != "new helper" && why != SEND_FAILED) {
                     engine.log("iPhone link: left $iface bound ($why): the iPhone is connected")
                 } else if (appleLink.supported && appleLink.enabled) {
                     val result = if (appleLink.isDirect) appleLink.direct.bind(iface, network) else appleLink.helper.bind(network.networkHandle)
@@ -186,6 +185,12 @@ class DapTapApp : Application() {
         }
         appleLink.helper.onNewPeer = onNewPeer
         appleLink.direct.onNewPeer = onNewPeer
+        // Sends that fail mean the socket isn't on the link any more: nothing to protect, so bind even mid-exchange.
+        appleLink.direct.onSendFailed = {
+            val network = currentPeerNetwork
+            val iface = currentPeerIface
+            if (network != null && iface != null) bindLink(iface, network, SEND_FAILED)
+        }
         var rebindJob: kotlinx.coroutines.Job? = null
         val rebindSoon = { iface: String, network: android.net.Network ->
             rebindJob?.cancel()
@@ -357,6 +362,7 @@ class DapTapApp : Application() {
     }
 
     companion object {
+        private const val SEND_FAILED = "a send failed"
         private val COUNTERS = Regex("tx (\\d+) txdrop (\\d+) txerr (\\d+) rx (\\d+) rxdrop (\\d+) ns (\\d+) na (\\d+) discards (\\d+)")
 
         /**

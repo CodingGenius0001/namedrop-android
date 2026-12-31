@@ -14,7 +14,14 @@ import java.util.concurrent.Executors
  * File format, one line each: `<seq>\t<yyyy-MM-dd HH:mm:ss.SSS>  <text>`. A multi-line entry is stored as several
  * lines with the same time.
  */
-class LogStore(dir: File) {
+class LogStore(
+    dir: File,
+    /**
+     * The highest number the server has had. Numbering carries on above it: once every stored line is 96 hours old and
+     * dropped, the file alone would start again at 1, and the uploader would take new lines for ones already sent.
+     */
+    private val floor: () -> Long = { 0 },
+) {
     private val file = File(dir, "tap-log.txt")
     /** All file access happens here, so a log call from the main thread (HCE) never waits on storage. */
     private val io = Executors.newSingleThreadExecutor { r -> Thread(r, "daptap-logstore").apply { isDaemon = true } }
@@ -52,7 +59,7 @@ class LogStore(dir: File) {
         runCatching {
             prune()
             val last = if (file.exists()) file.readLines().lastOrNull()?.let(::seqOf) else null
-            nextSeq = (last ?: 0L) + 1
+            nextSeq = maxOf(last ?: 0L, runCatching(floor).getOrDefault(0L)) + 1
             lastSeq = nextSeq - 1
         }.onFailure { nextSeq = 1 }
     }

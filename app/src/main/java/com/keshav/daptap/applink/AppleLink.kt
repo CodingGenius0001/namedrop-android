@@ -31,7 +31,8 @@ class AppleLink(private val context: Context, private val log: (String) -> Unit,
         ?: ByteArray(16).also { SecureRandom().nextBytes(it); prefs.edit().putString("token", hex(it)).apply() }
     val traffic = LinkTraffic()
     val helper = HelperLink(token, traffic)
-    val direct = DirectLink(traffic, log, ::onDirectDenied)
+    val direct = DirectLink(traffic, log, ::onDirectDenied) { denials.succeeded() }
+    private val denials = DenialPolicy()
     /** The running helper is from an older DapTap: it works, but [start] should replace it when it can. */
     @Volatile var outdated = false; private set
     private val lock = Mutex()
@@ -51,15 +52,59 @@ class AppleLink(private val context: Context, private val log: (String) -> Unit,
     val isDirect: Boolean get() = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !directDenied && listedForRestrictedNetworks()
 
     private val directDeniedKey get() = "${Build.FINGERPRINT}/${com.keshav.daptap.BuildConfig.VERSION_CODE}"
-    /** Android refused the bind on this build of the phone and of DapTap; an update to either tries again. */
-    private val directDenied get() = prefs.getString("direct_denied_on", null) == directDeniedKey
+    /** Android kept refusing the bind (see [DenialPolicy]) on this build of the phone and of DapTap, within the last day. */
+    private val directDenied get() = prefs.getString("direct_denied_on", null) == directDeniedKey &&
+        DenialPolicy.holds(prefs.getLong("direct_denied_at", 0), System.currentTimeMillis())
 
-    private fun onDirectDenied(error: String) {
+    private fun onDirectDenied(link: Long, error: String) {
         if (directDenied) return
-        prefs.edit().putString("direct_denied_on", directDeniedKey).apply()
+        val firstOnLink = !denials.knows(link)
+        if (!denials.refused(link)) {
+            // The repeat binds try again within the second; have Android work its list out again first.
+            if (firstOnLink) log("iPhone link: Android refused DapTap on the link ($error); renewing the permission: ${renewListing()}")
+            return
+        }
+        prefs.edit().putString("direct_denied_on", directDeniedKey).putLong("direct_denied_at", System.currentTimeMillis()).apply()
+        denials.succeeded() // start counting afresh when it's tried again
         log("iPhone link: Android won't let DapTap onto the link directly ($error); going back to the helper")
         _state.value = State(Phase.STOPPED)
         poke()
+    }
+
+    /** Takes DapTap off Android's list and puts it back: Android only re-reads the list when it changes. */
+    private fun renewListing(): String = runCatching {
+        if (!canToggleWirelessDebugging) return "no permission to change system settings"
+        val uid = android.os.Process.myUid().toString()
+        val others = Settings.Global.getString(context.contentResolver, RESTRICTED_NETWORK_UIDS).orEmpty().split(';').filter { it.isNotBlank() && it != uid }
+        try {
+            Settings.Global.putString(context.contentResolver, RESTRICTED_NETWORK_UIDS, others.joinToString(";"))
+        } finally {
+            Settings.Global.putString(context.contentResolver, RESTRICTED_NETWORK_UIDS, (others + uid).joinToString(";"))
+        }
+        "done"
+    }.getOrElse { "${it.javaClass.simpleName}: ${it.message}" }
+
+    /**
+     * Whether a swap can run right now, checked for real rather than from the last known state (blocking; IO only).
+     * Puts DapTap back on Android's list if something took it off, so that never costs a tap or needs debugging.
+     */
+    fun readyForSwap(): Boolean {
+        if (!supported || !enabled) return false
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !directDenied && !listedForRestrictedNetworks())
+            log("iPhone link: DapTap wasn't on Android's restricted network list: ${listForRestrictedNetworks()}")
+        if (isDirect) return true
+        val s = helper.ping(300)
+        val up = s != null && s.protocol in LinkHelper.MIN_COMPATIBLE..LinkHelper.PROTOCOL
+        if (!up && _state.value.phase == Phase.RUNNING) _state.value = State(Phase.STOPPED)
+        return up
+    }
+
+    /** How the NameDrop server's socket should reach the link right now, or null when nothing can. */
+    fun path(): String? = when {
+        !supported || !enabled -> null
+        isDirect -> PATH_DIRECT
+        _state.value.phase == Phase.RUNNING -> PATH_HELPER
+        else -> null
     }
 
     private fun listedForRestrictedNetworks() = runCatching {
@@ -289,6 +334,8 @@ class AppleLink(private val context: Context, private val log: (String) -> Unit,
             val now = android.os.SystemClock.elapsedRealtime()
             if (up && wasUp == false) log("iPhone link: helper is back · ${adbState()}")
             if (!up && wasUp != false && paired && enabled) log("iPhone link: helper not running · ${adbState()}${cause()?.let { " · $it" } ?: ""}")
+            // A helper that died must not keep showing as running: a tap would then open the link with nothing to send on it.
+            if (!up && _state.value.phase == Phase.RUNNING) _state.value = State(Phase.STOPPED)
             if (up) {
                 if (_state.value.phase == Phase.STOPPED) _state.value = State(Phase.RUNNING)
                 tell(null)
@@ -350,6 +397,8 @@ class AppleLink(private val context: Context, private val log: (String) -> Unit,
         private const val DIRECT_CHECK_MS = 10 * 60_000L
         /** The helper path, with DapTap in the background: how often to check on the helper. */
         private const val IDLE_CHECK_MS = 60_000L
+        const val PATH_DIRECT = "directly on the Apple link"
+        const val PATH_HELPER = "through the iPhone link helper"
         const val HELPER_NAME = "daptap-link"
         fun hex(b: ByteArray) = b.joinToString("") { "%02x".format(it) }
     }

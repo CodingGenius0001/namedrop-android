@@ -85,6 +85,7 @@ class HelperLink(private val token: ByteArray, private val traffic: LinkTraffic)
 
     private inner class RelaySocket : DatagramSocket(InetSocketAddress(InetAddress.getByName("::1"), 0)) {
         private val rx = ByteArray(65536)
+        private val steady = com.keshav.daptap.namedrop.SteadyReceive(this) { onNotice?.invoke(it) }
 
         init {
             runCatching { receiveBufferSize = 4 shl 20 }
@@ -99,14 +100,14 @@ class HelperLink(private val token: ByteArray, private val traffic: LinkTraffic)
             LinkHelper.header(out, token, LinkHelper.SEND)
             LinkHelper.writeAddress(out, dst)
             out.put(p.data, p.offset, p.length)
-            super.send(DatagramPacket(out.array(), out.position(), helper))
-            traffic.sent()
+            // Like the direct socket: kwik takes a send error as fatal, and it's only a lost datagram.
+            if (runCatching { super.send(DatagramPacket(out.array(), out.position(), helper)) }.isSuccess) traffic.sent()
         }
 
         override fun receive(p: DatagramPacket) {
             while (true) {
                 val q = DatagramPacket(rx, rx.size)
-                super.receive(q)
+                steady.run { super.receive(q) }
                 val b = ByteBuffer.wrap(q.data, 0, q.length)
                 if (q.length < 19 + 22 || b.get() != 'D'.code.toByte() || b.get() != 'T'.code.toByte()) continue
                 val t = ByteArray(16).also { b.get(it) }

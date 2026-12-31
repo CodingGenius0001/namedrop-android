@@ -191,6 +191,10 @@ class LogUploader(
         ByteArrayOutputStream().also { out -> GZIPOutputStream(out).use { it.write(b) } }.toByteArray()
 
     companion object {
+        /** The last line number the server has had, for [LogStore] to number above. */
+        fun uploadedSeq(context: Context): Long =
+            context.getSharedPreferences("daptap_diag", Context.MODE_PRIVATE).getLong(KEY_UPLOADED_SEQ, 0)
+
         private const val KEY_CODE = "log_code"
         private const val KEY_UPLOADED_SEQ = "log_uploaded_seq"
         private const val KEY_HISTORY_AT = "log_history_at"

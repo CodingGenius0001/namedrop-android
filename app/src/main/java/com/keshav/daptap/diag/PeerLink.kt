@@ -21,7 +21,8 @@ class PeerLink(private val log: (String) -> Unit, private val uuid: () -> String
 
     @Synchronized
     fun up(ni: NetworkInterface) {
-        if (iface?.name == ni.name && socket != null) return
+        // Samsung can rebuild the link under the same name with a new index; a socket on the old one is deaf and mute.
+        if (iface?.name == ni.name && iface?.index == ni.index && socket != null) return
         down()
         val group = InetSocketAddress(InetAddress.getByName("ff02::fb"), MDNS_PORT)
         val s = runCatching {
@@ -40,6 +41,10 @@ class PeerLink(private val log: (String) -> Unit, private val uuid: () -> String
         Thread({ listen(s, ni) }, "daptap-peerlink-rx").apply { isDaemon = true; start() }
         Thread({ announce(s, ni) }, "daptap-peerlink-tx").apply { isDaemon = true; start() }
     }
+
+    /** Follow a rebuilt link, unless [from] was already replaced or closed. */
+    @Synchronized
+    private fun moveTo(ni: NetworkInterface, from: MulticastSocket) { if (socket === from) up(ni) }
 
     @Synchronized
     fun down() {
@@ -82,6 +87,12 @@ class PeerLink(private val log: (String) -> Unit, private val uuid: () -> String
         var announced = false
         var waitingLogged = false
         while (!s.isClosed) {
+            val current = runCatching { NetworkInterface.getByName(ni.name) }.getOrNull()
+            if (current != null && current.index != ni.index) {
+                log("peer link: ${ni.name} was rebuilt (index ${ni.index} -> ${current.index}); announcing on the new one")
+                moveTo(current, s)
+                return
+            }
             val id = uuid()
             if (id != null) runCatching { send(s, ni, id) }.onFailure {
                 if (n == 0) log("peer link: announce failed (${it.javaClass.simpleName}: ${it.message})")
