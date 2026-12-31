@@ -108,14 +108,15 @@ class Updater(
         )
     }
 
-    /** From [UpdateJob]: checks, and notifies about each new version once (DapTap itself shows it when open). */
-    suspend fun checkAndNotify() {
+    /** From [UpdateJob]: checks, and notifies about each new version once (DapTap itself shows it when open). Returns what happened, for the log. */
+    suspend fun checkAndNotify(): String {
         check()
-        val release = (_state.value as? State.Available)?.release ?: return
-        if ((context.applicationContext as com.keshav.daptap.DapTapApp).startedActivities > 0) return
-        if (seen.getInt(KEY_NOTIFIED, 0) >= release.versionCode) return
-        if (com.keshav.daptap.Notifications.updateAvailable(context, release.versionName))
-            seen.edit().putInt(KEY_NOTIFIED, release.versionCode).apply()
+        val release = (_state.value as? State.Available)?.release ?: return if (_state.value is State.UpToDate) "up to date" else "no answer (${_state.value.javaClass.simpleName})"
+        if ((context.applicationContext as com.keshav.daptap.DapTapApp).startedActivities > 0) return "${release.versionName} is out; DapTap is open, so no notification"
+        if (seen.getInt(KEY_NOTIFIED, 0) >= release.versionCode) return "${release.versionName} is out; already notified"
+        if (!com.keshav.daptap.Notifications.updateAvailable(context, release.versionName)) return "${release.versionName} is out; notifications aren't allowed"
+        seen.edit().putInt(KEY_NOTIFIED, release.versionCode).apply()
+        return "notified about ${release.versionName}"
     }
 
     private fun fetch(): Release {

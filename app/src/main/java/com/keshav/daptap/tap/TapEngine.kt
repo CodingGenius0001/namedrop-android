@@ -208,6 +208,7 @@ class TapEngine(
 
     /** The iPhone's card arrived over NameDrop (server thread). Everything heavy happens off the main thread. */
     private fun onNameDropCard(vcard: ByteArray, fullName: String?) {
+        gotCard = true
         mark("card")
         scope.launch(kotlinx.coroutines.Dispatchers.Default) {
             val text = String(vcard, Charsets.UTF_8)
@@ -383,6 +384,19 @@ class TapEngine(
         mark("link")
     }
 
+    /**
+     * Samsung tore the Apple link down mid-swap. It rebuilds it, but on all three taps of 2026-12-31 where that
+     * happened nothing more came from an iPhone that had already reached us, for up to 30 s, while a fresh tap worked.
+     * So end the swap now. An iPhone we haven't heard from yet can still find us on the new link.
+     */
+    fun onAppleLinkLost(heardFromIphone: Boolean) = later {
+        if (appleLinkStartedAt == 0L) return@later
+        log("NameDrop: the Apple link went down ${SystemClock.elapsedRealtime() - appleLinkUpAt} ms after it came up (iPhone ${if (heardFromIphone) "had reached us" else "not heard from yet"}${if (gotCard) ", its card is here" else ""})")
+        if (heardFromIphone && !gotCard) finishAppleLink(LINK_DROPPED)
+    }
+    /** The iPhone's card arrived in this swap: a link lost now is the normal end. */
+    @Volatile private var gotCard = false
+
     /** The iPhone opened its QUIC connection to us (server thread). */
     private fun onIphoneConnected() {
         iphoneConnectedAt = SystemClock.elapsedRealtime()
@@ -406,7 +420,8 @@ class TapEngine(
             val wasActive = appleLinkStartedAt != 0L
             appleLinkStartedAt = 0L
             runCatching { onSwapActive?.invoke(false) }
-            appleLinkFinishedAt = SystemClock.elapsedRealtime()
+            // The beacon rests after a swap that worked, with the phones still together; after one that didn't, it's needed.
+            if (gotCard) appleLinkFinishedAt = SystemClock.elapsedRealtime()
             if (!wasActive) return@launch
             mark("done")
             log("NameDrop: swap over ($why)")
@@ -418,6 +433,7 @@ class TapEngine(
                 wifiOff -> _events.tryEmit("Wi-Fi is off. Turn it on to swap with iPhones (you don't need to join a network).")
                 why == "the Apple link never came up" || why == "the iPhone never connected" ->
                     _events.tryEmit("The iPhone couldn't reach this phone. Try the tap again.")
+                why == LINK_DROPPED -> _events.tryEmit("The connection dropped. Move the phones apart, then tap again.")
                 why == "the iPhone gave up" || why == "the iPhone ended the connection" ->
                     _events.tryEmit("The swap didn't finish. Try the tap again.")
                 why == "timed out waiting for the iPhone's Share" -> _events.tryEmit("The iPhone didn't tap Share in time.")
@@ -470,6 +486,7 @@ class TapEngine(
         appleLinkStartedAt = SystemClock.elapsedRealtime()
         appleLinkUpAt = 0L
         iphoneConnectedAt = 0L
+        gotCard = false
         mark("quickshare")
         // A second tap soon after the first can find the link still up; no "network appeared" event comes then.
         if (runCatching { appleLinkAlreadyUp() }.getOrDefault(false)) onAppleLinkUp()
@@ -974,6 +991,7 @@ class TapEngine(
         /** The cover comes off this long after DapTap is brought back, if DapTap's first frame isn't reported. */
         const val UNCOVER_FALLBACK_MS = 700L
         /** Give up a swap if Quick Share doesn't bring up the Apple link, or the iPhone doesn't connect, in time. */
+        private const val LINK_DROPPED = "the Apple link dropped"
         const val LINK_UP_TIMEOUT_MS = 10_000L
         const val CONNECT_TIMEOUT_MS = 20_000L
         const val SWAP_TIMEOUT_MS = 75_000L

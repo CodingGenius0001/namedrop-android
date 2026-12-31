@@ -238,6 +238,7 @@ class DapTapApp : Application() {
                     rebindJob?.cancel()
                     peerLink.down()
                     scope.launch { engine.keepProbe(false) }
+                    engine.onAppleLinkLost(heardFromIphone = appleLink.traffic.totalReceived > 0)
                 }
             }
             watch()
@@ -323,9 +324,8 @@ class DapTapApp : Application() {
 
     /**
      * From the iPhone's connection to the end of the swap: constant small traffic, so the link's radio doesn't doze
-     * while the iPhone's owner decides on Share. A Wi-Fi lock is not the way: in 1.0.50 a low-latency one came with
-     * Samsung keeping wlan0 joined and tearing mosey0 down 1.5 s in, on both taps. Reopening Quick Share mid-swap
-     * rebuilds the link too, and the iPhone never came back.
+     * while the iPhone's owner decides on Share. Reopening Quick Share mid-swap
+     * isn't a remedy: it rebuilds the link, and the iPhone never came back.
      */
     private suspend fun keepLinkAwake() {
         while (!iphoneConnected) kotlinx.coroutines.delay(20)

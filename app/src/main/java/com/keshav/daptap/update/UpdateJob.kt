@@ -20,7 +20,8 @@ class UpdateJob : JobService() {
     override fun onStartJob(params: JobParameters): Boolean {
         val app = application as DapTapApp
         work = app.scope.launch {
-            runCatching { app.updater.checkAndNotify() }
+            val result = runCatching { app.updater.checkAndNotify() }.getOrElse { "failed (${it.javaClass.simpleName})" }
+            app.engine.log("background update check: $result")
             jobFinished(params, false)
         }
         return true

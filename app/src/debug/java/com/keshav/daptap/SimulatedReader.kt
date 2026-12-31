@@ -23,9 +23,11 @@ class SimulatedReader : BroadcastReceiver() {
         val engine = app.engine
         // --ez updatecheck true: the background update check. A debug build is 1.0.0, so any release is newer.
         if (intent.getBooleanExtra("updatecheck", false)) {
-            app.scope.launch { app.updater.checkAndNotify(); Log.i("DapTapSim", "updatecheck: ${app.updater.state.value}") }
+            app.scope.launch { Log.i("DapTapSim", "updatecheck: ${app.updater.checkAndNotify()}") }
             return
         }
+        // --ez linklost true: the Apple link is torn down now, after an iPhone had reached us.
+        if (intent.getBooleanExtra("linklost", false)) { engine.onAppleLinkLost(heardFromIphone = true); return }
         intent.getStringExtra("peerlink")?.let { name ->
             Thread {
                 val link = com.keshav.daptap.diag.PeerLink(engine::log) { com.keshav.daptap.nfc.SnapKeys.get(context).first.uuidString }

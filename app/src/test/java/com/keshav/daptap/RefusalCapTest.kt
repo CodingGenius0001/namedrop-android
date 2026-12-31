@@ -15,10 +15,15 @@ class RefusalCapTest {
         assertEquals(listOf(true, true, true), run(RefusalCap(), 0, 1_403, 4_556))
     }
 
+    @Test fun theIphoneServedByMistakeAt13SecondsIsTurnedAway() {
+        // 2026-12-31 18:38:30, on 1.0.51.
+        assertTrue(run(RefusalCap(), 0, 674, 6_565, 7_239, 10_019, 10_692, 13_472).all { it })
+    }
+
     @Test fun aReaderThatNeverStartsNameDropIsServedInTheEnd() {
         val cap = RefusalCap()
-        val asks = (0..10).map { cap.refuse(it * 1_200L) }
-        assertEquals(9, asks.indexOf(false)) // the first ask past 10 s
+        val asks = (0..30).map { cap.refuse(it * 1_200L) }
+        assertEquals(21, asks.indexOf(false)) // the first ask past 25 s
     }
 
     @Test fun manyQuickAsksAreNotEnough() {
