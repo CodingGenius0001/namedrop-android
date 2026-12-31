@@ -85,7 +85,7 @@ class Updater(
     }
 
     /**
-     * Looks for a newer build. Automatic checks run once per launch and then at most every six hours;
+     * Looks for a newer build. Automatic checks run whenever DapTap comes to the front, at most once a minute;
      * [userAsked] always checks and reports a failure instead of staying quiet.
      */
     suspend fun check(userAsked: Boolean = false) {
@@ -93,9 +93,12 @@ class Updater(
         val now = System.currentTimeMillis()
         if (!userAsked && lastCheck != 0L && now - lastCheck < CHECK_EVERY_MS) return
         val before = _state.value
-        _state.value = State.Checking
+        // An automatic check stays invisible, so an offer already on screen doesn't blink.
+        if (userAsked) _state.value = State.Checking
         val result = withContext(Dispatchers.IO) { runCatching { fetch() } }
         result.onSuccess { lastCheck = now }
+        // An update the user started while an automatic check was out keeps its own state.
+        if (!userAsked && _state.value != before) return
         _state.value = result.fold(
             onSuccess = { r -> if (r.versionCode > BuildConfig.VERSION_CODE) State.Available(r) else State.UpToDate },
             onFailure = {
@@ -103,6 +106,16 @@ class Updater(
                 else before.takeIf { it is State.Available } ?: State.Idle
             },
         )
+    }
+
+    /** From [UpdateJob]: checks, and notifies about each new version once (DapTap itself shows it when open). */
+    suspend fun checkAndNotify() {
+        check()
+        val release = (_state.value as? State.Available)?.release ?: return
+        if ((context.applicationContext as com.keshav.daptap.DapTapApp).startedActivities > 0) return
+        if (seen.getInt(KEY_NOTIFIED, 0) >= release.versionCode) return
+        if (com.keshav.daptap.Notifications.updateAvailable(context, release.versionName))
+            seen.edit().putInt(KEY_NOTIFIED, release.versionCode).apply()
     }
 
     private fun fetch(): Release {
@@ -238,8 +251,10 @@ class Updater(
 
     companion object {
         const val ACTION_INSTALL_STATUS = "com.keshav.daptap.INSTALL_STATUS"
+        /** The newest version a notification has gone out for. */
+        private const val KEY_NOTIFIED = "notified_version_code"
         private const val KEY_SEEN = "seen_version_code"
-        private const val CHECK_EVERY_MS = 6 * 60 * 60 * 1000L
+        private const val CHECK_EVERY_MS = 60_000L
 
         fun sha256(file: File): String {
             val digest = MessageDigest.getInstance("SHA-256")

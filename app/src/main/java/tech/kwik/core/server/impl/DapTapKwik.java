@@ -9,6 +9,13 @@ import tech.kwik.core.QuicConnection;
 public final class DapTapKwik {
     private DapTapKwik() {}
 
+    /** Sends a PING, which the peer must acknowledge. Never retransmitted. */
+    public static void ping(QuicConnection connection) {
+        if (connection instanceof ServerConnectionImpl) {
+            ((ServerConnectionImpl) connection).send(new tech.kwik.core.frame.PingFrame(), f -> { }, true);
+        }
+    }
+
     /** Bytes sent but not yet acknowledged by the peer, or -1 if this isn't a kwik server connection. */
     public static long bytesInFlight(QuicConnection connection) {
         if (!(connection instanceof ServerConnectionImpl)) return -1;

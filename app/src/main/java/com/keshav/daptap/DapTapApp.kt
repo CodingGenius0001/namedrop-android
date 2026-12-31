@@ -51,6 +51,7 @@ class DapTapApp : Application() {
         engine = TapEngine(this, prefs, history, Relay(BuildConfig.RELAY_BASE), scope, AndroidFeedback(this))
         Notifications.createChannels(this)
         updater = com.keshav.daptap.update.Updater(this, BuildConfig.WEB_BASE)
+        if (!BuildConfig.DEBUG) com.keshav.daptap.update.UpdateJob.schedule(this)
         reportLastCrash()
         // Testing mode keeps the tap log on disk for 96 hours, so it outlives DapTap's process and ntfy's cache.
         val logStore = com.keshav.daptap.diag.LogStore(filesDir) { com.keshav.daptap.diag.LogUploader.uploadedSeq(this) }
@@ -103,6 +104,8 @@ class DapTapApp : Application() {
                 synchronized(linkSamples) { linkSamples.toList() }.takeIf { it.isNotEmpty() }?.let { "iPhone link kernel (per second): ${it.joinToString(" · ")}" },
             ).joinToString("\n").ifEmpty { null } else null
         }
+        val radioAwake = com.keshav.daptap.applink.RadioAwake(this, engine::log)
+        var awakeJob: kotlinx.coroutines.Job? = null
         var swapLinger: kotlinx.coroutines.Job? = null
         engine.onSwapActive = { on ->
             swapping = on
@@ -114,6 +117,8 @@ class DapTapApp : Application() {
             linkSampler?.cancel()
             wifiWatch?.cancel()
             radioWatch?.cancel()
+            awakeJob?.cancel()
+            radioAwake.release()
             // Whether Wi-Fi is on or joined, and whether Wi-Fi Aware is available, decide whether the Apple link can
             // come up at all: on record at both ends of every swap, and every change in between (testing mode).
             scope.launch(Dispatchers.IO) { engine.log("radio at swap ${if (on) "start" else "end"}: ${com.keshav.daptap.diag.RadioState.snapshot(this@DapTapApp)}") }
@@ -136,6 +141,8 @@ class DapTapApp : Application() {
                 appleLink.traffic.reset()
                 appleLink.direct.resetStats()
                 iphoneConnected = false
+                radioAwake.lock()
+                awakeJob = scope.launch(Dispatchers.IO) { keepLinkAwake(radioAwake) }
                 linkSamples.clear()
                 linkSampler = scope.launch(Dispatchers.IO) {
                     val t0 = android.os.SystemClock.elapsedRealtime()
@@ -317,6 +324,34 @@ class DapTapApp : Application() {
         }
     }
 
+    /**
+     * From the iPhone's connection to the end of the swap: constant small traffic, so the link's radio doesn't doze
+     * while the iPhone's owner decides on Share, and remedies when packets stop arriving anyway (see StallWatch).
+     */
+    private suspend fun keepLinkAwake(radio: com.keshav.daptap.applink.RadioAwake) {
+        while (!iphoneConnected) kotlinx.coroutines.delay(20)
+        val watch = com.keshav.daptap.applink.StallWatch()
+        var wasStalled = false
+        var pings = 0; var tickles = 0
+        try {
+            while (true) {
+                if (engine.pingIphone()) pings++ else { appleLink.direct.tickle(); tickles++ }
+                val remedy = watch.sample(android.os.SystemClock.elapsedRealtime(), appleLink.traffic.totalReceived)
+                if (watch.stalled != wasStalled) {
+                    wasStalled = watch.stalled
+                    engine.log("iPhone link: ${if (wasStalled) "went quiet" else "flowing again"} (${appleLink.traffic.totalReceived} packets in, $pings pings and $tickles tickles out)")
+                }
+                when (remedy) {
+                    1 -> { engine.log("iPhone link: remedy 1, Wi-Fi Aware instant mode"); radio.instantAware() }
+                    2 -> { engine.log("iPhone link: remedy 2, reopening Quick Share"); engine.reopenQuickShare() }
+                }
+                kotlinx.coroutines.delay(KEEP_AWAKE_MS)
+            }
+        } finally {
+            engine.log("iPhone link: keep-awake sent $pings pings and $tickles tickles")
+        }
+    }
+
     private fun wifiConnected(): Boolean = runCatching {
         val wifi = java.net.NetworkInterface.getByName("wlan0") ?: return false
         wifi.isUp && wifi.inetAddresses.toList().any { it is java.net.Inet4Address }
@@ -362,6 +397,8 @@ class DapTapApp : Application() {
     }
 
     companion object {
+        /** Between keep-awake packets: far shorter than the pauses the link's radio has dozed off in. */
+        private const val KEEP_AWAKE_MS = 50L
         private const val SEND_FAILED = "a send failed"
         private val COUNTERS = Regex("tx (\\d+) txdrop (\\d+) txerr (\\d+) rx (\\d+) rxdrop (\\d+) ns (\\d+) na (\\d+) discards (\\d+)")
 

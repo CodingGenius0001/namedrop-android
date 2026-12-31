@@ -39,6 +39,7 @@ class DirectLink(
     /** The link's interface index, or 0 when unknown. It changes whenever Samsung rebuilds the link. */
     @Volatile private var linkIndex = 0
     @Volatile private var lastPeer: InetAddress? = null
+    @Volatile private var lastPeerSocket: InetSocketAddress? = null
 
     private val sent = AtomicInteger()
     private val received = AtomicInteger()
@@ -55,7 +56,7 @@ class DirectLink(
 
     /** Tie the socket to [network], which carries [iface]. Returns what happened, for the log. */
     fun bind(iface: String, network: Network): String {
-        if (this.network != network) lastPeer = null
+        if (this.network != network) { lastPeer = null; lastPeerSocket = null }
         this.network = network
         linkIndex = runCatching { NetworkInterface.getByName(iface)?.index }.getOrNull() ?: 0
         return apply(network)
@@ -82,6 +83,17 @@ class DirectLink(
     /** [network] went away: leave the socket as it is until the next link binds it. */
     fun lost(network: Network) {
         if (this.network == network) { this.network = null; linkIndex = 0 }
+    }
+
+    /**
+     * One byte to the iPhone, so the radio has something to send. It isn't a QUIC packet (the fixed bit is clear),
+     * so the iPhone drops it unread, and unlike a ping it never counts as unacknowledged data.
+     */
+    fun tickle() {
+        val to = lastPeerSocket ?: return
+        val s = socket?.takeUnless { it.isClosed } ?: return
+        if (network == null) return
+        runCatching { s.send(DatagramPacket(byteArrayOf(0), 1, to)) }
     }
 
     fun resetStats() {
@@ -139,6 +151,7 @@ class DirectLink(
             received.incrementAndGet()
             traffic.received()
             val from = p.socketAddress as? InetSocketAddress ?: return
+            if (from.address.isLinkLocalAddress) lastPeerSocket = from
             if (from.address.isLinkLocalAddress && from.address != lastPeer) {
                 lastPeer = from.address
                 runCatching { onNewPeer?.invoke(from) }

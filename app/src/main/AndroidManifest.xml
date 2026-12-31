@@ -8,11 +8,16 @@
     <!-- Reads whether Wi-Fi and Wi-Fi Aware (the Apple link) are on, for swaps that fail and the tap log. -->
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
     <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE" />
+    <!-- Keep the Wi-Fi radio awake during a swap (applink.RadioAwake): a Wi-Fi lock, and Wi-Fi Aware. -->
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="android.permission.CHANGE_WIFI_STATE" />
+    <uses-permission android:name="android.permission.NEARBY_WIFI_DEVICES" android:usesPermissionFlags="neverForLocation"
+        tools:targetApi="31" />
     <!-- Granted by DapTap's own Wireless debugging shell (pm grant), so it can switch Wireless debugging on
          to restart the iPhone link helper. Not grantable any other way. -->
     <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS" tools:ignore="ProtectedPermissions" />
     <uses-permission android:name="android.permission.VIBRATE" />
-    <!-- Testing mode: the log re-send job survives a reboot (LogRefreshJob). -->
+    <!-- The update check (UpdateJob) and testing mode's log re-send (LogRefreshJob) survive a reboot. -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <!-- Testing mode only: keeps the tap log uploading while another app is on screen. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
@@ -125,6 +130,10 @@
                 android:value="Keeps a few-second NFC contact swap with a nearby iPhone running while Quick Share is on screen" />
         </service>
 
+        <service
+            android:name=".update.UpdateJob"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
         <service
             android:name=".diag.LogRefreshJob"
             android:exported="false"

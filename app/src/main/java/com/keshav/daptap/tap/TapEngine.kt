@@ -504,6 +504,16 @@ class TapEngine(
         }
     }
 
+    /** One keep-awake ping to the connected iPhone (any thread); see NameDropServer.ping. */
+    fun pingIphone(): Boolean = runCatching { nameDropServer.ping() }.getOrDefault(false)
+
+    /** The link has gone quiet mid-swap: open Quick Share again under the cover, so it works the radio afresh. */
+    fun reopenQuickShare() = later {
+        if (appleLinkStartedAt == 0L) return@later
+        val ok = runCatching { feedback.launchQuickShare(prefs.card.value, null) }.getOrDefault(false)
+        log("reopened Quick Share to wake the Apple link: ${if (ok) "ok" else "failed"}")
+    }
+
     /** Quick Share's Apple link is up: keep the NameDrop server listening on it, whatever the beacon does. */
     fun keepProbe(on: Boolean) {
         peerLinkUp = on

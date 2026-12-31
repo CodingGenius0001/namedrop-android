@@ -53,6 +53,7 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         Notifications.cancelUpdated(this)
+        Notifications.cancelUpdateAvailable(this) // DapTap shows the offer itself
         // Back from an iPhone swap: the cover over Quick Share comes off once DapTap has drawn a frame.
         // A frame callback runs before that frame is drawn, so wait for the next one.
         window.decorView.post {
@@ -61,7 +62,7 @@ class MainActivity : ComponentActivity() {
             }
         }
         // Coming back from "Install unknown apps" continues an update; release builds also look for a newer
-        // DapTap (once per launch, then at most every six hours). Debug builds are a different app id.
+        // DapTap (each time it comes to the front, at most once a minute). Debug builds are a different app id.
         lifecycleScope.launch {
             app.updater.onPermissionResult()
             if (!BuildConfig.DEBUG) app.updater.check()

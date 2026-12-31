@@ -21,6 +21,11 @@ class SimulatedReader : BroadcastReceiver() {
         if (intent.hasExtra("testing")) app.prefs.updateSettings { it.copy(testingMode = intent.getBooleanExtra("testing", false)) }
         if (intent.hasExtra("airdrop")) app.prefs.updateSettings { it.copy(airDropOnTap = intent.getBooleanExtra("airdrop", true)) }
         val engine = app.engine
+        // --ez updatecheck true: the background update check. A debug build is 1.0.0, so any release is newer.
+        if (intent.getBooleanExtra("updatecheck", false)) {
+            app.scope.launch { app.updater.checkAndNotify(); Log.i("DapTapSim", "updatecheck: ${app.updater.state.value}") }
+            return
+        }
         intent.getStringExtra("peerlink")?.let { name ->
             Thread {
                 val link = com.keshav.daptap.diag.PeerLink(engine::log) { com.keshav.daptap.nfc.SnapKeys.get(context).first.uuidString }
@@ -127,7 +132,7 @@ class SimulatedReader : BroadcastReceiver() {
             }.start()
         }
         if (intent.getBooleanExtra("loopback", false)) {
-            Thread { Thread.sleep(1500); val nameless = intent.getBooleanExtra("nameless", false); com.keshav.daptap.namedrop.LoopbackIphone.run({ Log.i("DapTapSim", "loopback: $it") }, nameless) }.start()
+            Thread { Thread.sleep(1500); com.keshav.daptap.namedrop.LoopbackIphone.shareAfterMs = intent.getIntExtra("shareafter", 0).toLong(); val nameless = intent.getBooleanExtra("nameless", false); com.keshav.daptap.namedrop.LoopbackIphone.run({ Log.i("DapTapSim", "loopback: $it") }, nameless) }.start()
         }
         if (intent.getBooleanExtra("kwikdebug", false)) System.setProperty("daptap.kwikdebug", "1")
         if (intent.getBooleanExtra("namedrop", false)) { simulateNameDrop(context, engine); return }

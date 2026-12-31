@@ -24,6 +24,7 @@ object Notifications {
     private const val ID_TAP = 11
     private const val ID_UPDATED = 12
     private const val ID_LINK = 13
+    private const val ID_UPDATE = 14
 
     fun createChannels(context: Context) {
         if (Build.VERSION.SDK_INT < 26) return
@@ -34,7 +35,7 @@ object Notifications {
             .apply { description = "Your card was shared by tapping phones" })
         nm.deleteNotificationChannel("updates") // 1.0.6–1.0.7 used a silent channel nobody noticed
         nm.createNotificationChannel(NotificationChannel(CHANNEL_UPDATES, "App updates", NotificationManager.IMPORTANCE_HIGH)
-            .apply { description = "DapTap finished updating itself" })
+            .apply { description = "A new DapTap is ready, or DapTap finished updating itself" })
         nm.createNotificationChannel(NotificationChannel(CHANNEL_LINK, "iPhone link", NotificationManager.IMPORTANCE_DEFAULT)
             .apply { description = "NameDrop with iPhones stopped working and needs you" })
     }
@@ -96,6 +97,27 @@ object Notifications {
         @Suppress("MissingPermission")
         NotificationManagerCompat.from(context).notify(ID_TAP, n)
     }
+
+    /** A new version is out. False when notifications aren't allowed, so it can be tried again. */
+    fun updateAvailable(context: Context, versionName: String): Boolean {
+        if (!canPost(context)) return false
+        createChannels(context)
+        val text = "Tap to open DapTap and update." +
+            if (Build.MANUFACTURER.equals("samsung", ignoreCase = true)) " Turn Auto Blocker off first, then back on after." else ""
+        val n = NotificationCompat.Builder(context, CHANNEL_UPDATES)
+            .setSmallIcon(R.drawable.ic_stat_daptap)
+            .setContentTitle("DapTap $versionName is ready")
+            .setContentText(text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+            .setContentIntent(openApp(context))
+            .setAutoCancel(true)
+            .build()
+        @Suppress("MissingPermission")
+        NotificationManagerCompat.from(context).notify(ID_UPDATE, n)
+        return true
+    }
+
+    fun cancelUpdateAvailable(context: Context) = NotificationManagerCompat.from(context).cancel(ID_UPDATE)
 
     fun cancelUpdated(context: Context) = NotificationManagerCompat.from(context).cancel(ID_UPDATED)
 

@@ -14,10 +14,15 @@ class LinkTraffic {
 
     fun reset() {
         for (i in 0 until SECONDS) { received.set(i, 0); sent.set(i, 0) }
+        total.set(0)
         start = SystemClock.elapsedRealtime()
     }
 
-    fun received() = count(received)
+    /** Everything received this swap, for [StallWatch]. */
+    private val total = java.util.concurrent.atomic.AtomicInteger()
+    val totalReceived get() = total.get()
+
+    fun received() { total.incrementAndGet(); count(received) }
     fun sent() = count(sent)
 
     private fun count(arr: AtomicIntegerArray) {

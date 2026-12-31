@@ -18,6 +18,9 @@ import java.util.AbstractMap
  * so the whole Android stack (QUIC, TLS with X25519, HTTP/3, plists) is exercised on a device.
  */
 object LoopbackIphone {
+    /** How long the iPhone's owner takes to press Share. */
+    @Volatile var shareAfterMs = 0L
+
     fun run(log: (String) -> Unit, nameless: Boolean = false): String = runCatching {
         val conn = QuicClientConnection.newBuilder()
             .uri(URI.create("https://localhost:${NameDropServer.PORT}"))
@@ -33,6 +36,7 @@ object LoopbackIphone {
         val poster = java.util.Base64.getEncoder().encodeToString(BinaryPropertyListWriter.writeToArray(NSDictionary().apply { put("version", 2) }))
         val vcard = if (nameless) "BEGIN:VCARD\r\nVERSION:3.0\r\nN:;;;;\r\nTEL:+1 408 555 0100\r\nX-WALLPAPER:$poster\r\nEND:VCARD\r\n"
             else "BEGIN:VCARD\r\nVERSION:3.0\r\nN:Appleseed;Jane;;;\r\nFN:Jane Appleseed\r\nTEL:+1 408 555 0100\r\nEND:VCARD\r\n"
+        Thread.sleep(shareAfterMs)
         val exchange = post(conn, "/Exchange", NSDictionary().apply {
             put("TransferID", NSDictionary().apply { put("id", "T-1") })
             put("FullName", if (nameless) "" else "Jane Appleseed")

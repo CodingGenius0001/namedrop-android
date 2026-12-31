@@ -161,6 +161,12 @@ class NameDropServer(
     /** Connections still open, so a swap that's given up on can close them (see [closeConnections]). */
     private val live = java.util.concurrent.CopyOnWriteArraySet<H3>()
 
+    /**
+     * Pings the iPhone, so the Apple link's radio stays awake while its owner decides on Share. False when there was
+     * nothing to ping: no connection, enough unanswered already, or our card is going out (which must not wait on pings).
+     */
+    fun ping(): Boolean = live.count { it.ping() } > 0
+
     /** Closes every open connection quietly (their swap is over). */
     fun closeConnections() { live.forEach { it.closeQuietly() } }
 
@@ -269,6 +275,7 @@ class NameDropServer(
             val path = headers.firstOrNull { it.key == ":path" }?.value
             val resp = runCatching { exchange.handle(method, path, body.toByteArray()) }
                 .getOrElse { log("NameDrop exchange: $path failed (${it.javaClass.simpleName}: ${it.message}), answered 500"); Exchange.Response(500, ByteArray(0)) }
+            if (resp.closeAfter) answeredExchange = true // no more pings: closing waits for everything sent to be acknowledged
             val sentBefore = runCatching { quic.stats.bytesSent() }.getOrDefault(0L)
             val out: OutputStream = stream.outputStream
             val block = encoder.compressHeaders(listOf<Map.Entry<String, String>>(
@@ -282,7 +289,7 @@ class NameDropServer(
             if (resp.body.isNotEmpty()) out.write(frame(0x00, resp.body))
             out.close()
             log("NameDrop exchange: answered $path with ${resp.status} (${resp.body.size} B)")
-            if (resp.closeAfter) { answeredExchange = true; workers.execute { closeWhenDelivered(sentBefore, resp.body.size) } }
+            if (resp.closeAfter) { workers.execute { closeWhenDelivered(sentBefore, resp.body.size) } }
         }
 
         /** Testing mode: while a request's body hasn't arrived, say every few seconds how far it got. */
@@ -323,6 +330,13 @@ class NameDropServer(
             runCatching { quic.close() }
             log("NameDrop: exchange finished, connection closed ($how)${if (verbose()) " · " + stats() else ""}")
             finish("exchange finished")
+        }
+
+        fun ping(): Boolean {
+            if (finished || closing || answeredExchange) return false
+            val inFlight = tech.kwik.core.server.impl.DapTapKwik.bytesInFlight(quic)
+            if (inFlight < 0 || inFlight > PING_MAX_IN_FLIGHT) return false
+            return runCatching { tech.kwik.core.server.impl.DapTapKwik.ping(quic) }.isSuccess
         }
 
         fun finish(why: String) {
@@ -381,12 +395,16 @@ class NameDropServer(
     private class KwikLog(private val out: (String) -> Unit, verbose: Boolean) : BaseLogger() {
         private var lines = 0
         private var skipping = false
+        private var bareAcks = 0
         // Packets are logged as their frame lists (no payloads): what the iPhone sends while a request hangs
         // (a blocked-on-credit frame, a reset, a new stream) shows nowhere else.
         init { logWarning(true); logInfo(false); if (verbose) { logRecovery(true); logPackets(true); logFlowControl(true) } }
         override fun log(message: String) {
             // Timer bookkeeping comes with every packet; only losses, probes and warnings say anything.
             if (message.contains("loss detection timer")) return
+            // Our keep-awake pings and their bare acknowledgements run at many a second.
+            if (message.contains("PingFrame[]") && message.contains("-> ")) return
+            if (message.contains("|1  AckFrame[") && ++bareAcks > MAX_BARE_ACKS) return
             // A card upload is thousands of data and ack packets: past the first few hundred lines, skip those.
             if (lines >= BULK_LINES && (message.contains("StreamFrame") || message.contains("AckFrame"))) {
                 if (!skipping) { skipping = true; out("kwik: (data and ack packets no longer logged)") }
@@ -407,8 +425,10 @@ class NameDropServer(
         /** After /Exchange, close no sooner than this, and no later than [CLOSE_MAX_MS] even if unacknowledged. */
         private const val CLOSE_MIN_MS = 200L
         private const val CLOSE_MAX_MS = 3_000L
-        private const val MAX_LINES = 700
+        private const val PING_MAX_IN_FLIGHT = 400L
+        private const val MAX_LINES = 1_000
         private const val BULK_LINES = 300
+        private const val MAX_BARE_ACKS = 80
         private const val MAX_STREAM_LINES = 8
         /** Testing mode: how often an unfinished request is reported, and how many times and frames at most. */
         private const val WAIT_LOG_MS = 5_000L
