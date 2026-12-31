@@ -418,6 +418,8 @@ class TapEngine(
                 wifiOff -> _events.tryEmit("Wi-Fi is off. Turn it on to swap with iPhones (you don't need to join a network).")
                 why == "the Apple link never came up" || why == "the iPhone never connected" ->
                     _events.tryEmit("The iPhone couldn't reach this phone. Try the tap again.")
+                why == "the iPhone gave up" || why == "the iPhone ended the connection" ->
+                    _events.tryEmit("The swap didn't finish. Try the tap again.")
                 why == "timed out waiting for the iPhone's Share" -> _events.tryEmit("The iPhone didn't tap Share in time.")
             }
             if (prefs.settings.value.testingMode) launch(kotlinx.coroutines.Dispatchers.IO) { swapDiagnostics?.invoke()?.let(::log) }
@@ -506,13 +508,6 @@ class TapEngine(
 
     /** One keep-awake ping to the connected iPhone (any thread); see NameDropServer.ping. */
     fun pingIphone(): Boolean = runCatching { nameDropServer.ping() }.getOrDefault(false)
-
-    /** The link has gone quiet mid-swap: open Quick Share again under the cover, so it works the radio afresh. */
-    fun reopenQuickShare() = later {
-        if (appleLinkStartedAt == 0L) return@later
-        val ok = runCatching { feedback.launchQuickShare(prefs.card.value, null) }.getOrDefault(false)
-        log("reopened Quick Share to wake the Apple link: ${if (ok) "ok" else "failed"}")
-    }
 
     /** Quick Share's Apple link is up: keep the NameDrop server listening on it, whatever the beacon does. */
     fun keepProbe(on: Boolean) {

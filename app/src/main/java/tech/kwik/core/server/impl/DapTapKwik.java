@@ -9,6 +9,11 @@ import tech.kwik.core.QuicConnection;
 public final class DapTapKwik {
     private DapTapKwik() {}
 
+    /** The largest datagram the peer was asked to send, or -1 if it wasn't asked for small ones. */
+    public static int askedMaxPayload(QuicConnection connection) {
+        return connection instanceof SmallPacketConnection ? SmallPacketConnection.MAX_UDP_PAYLOAD : -1;
+    }
+
     /** Sends a PING, which the peer must acknowledge. Never retransmitted. */
     public static void ping(QuicConnection connection) {
         if (connection instanceof ServerConnectionImpl) {

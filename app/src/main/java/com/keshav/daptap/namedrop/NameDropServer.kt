@@ -181,6 +181,7 @@ class NameDropServer(
         @Volatile private var answeredExchange = false
 
         init {
+            if (verbose()) log("NameDrop: asked the iPhone for packets of at most ${tech.kwik.core.server.impl.DapTapKwik.askedMaxPayload(quic)} B")
             runCatching {
                 quic.setConnectionListener(object : tech.kwik.core.ConnectionListener {
                     override fun disconnected(e: tech.kwik.core.ConnectionTerminatedEvent) {
@@ -205,7 +206,12 @@ class NameDropServer(
         override fun acceptPeerInitiatedStream(stream: QuicStream) {
             workers.execute {
                 if (stream.isUnidirectional) drain(stream.inputStream) else runCatching { request(stream) }
-                    .onFailure { log("NameDrop h3: request failed (${it.javaClass.simpleName}: ${it.message})") }
+                    .onFailure {
+                        log("NameDrop h3: request failed (${it.javaClass.simpleName}: ${it.message})")
+                        // The iPhone took its request back but left the connection open: it has shown its error, so
+                        // don't leave our owner waiting (72 s on 2026-12-31, until they pressed Cancel).
+                        if (it.message?.contains("reset by peer") == true && !answeredExchange) finish("the iPhone gave up")
+                    }
             }
         }
 

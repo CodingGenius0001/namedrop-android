@@ -104,7 +104,6 @@ class DapTapApp : Application() {
                 synchronized(linkSamples) { linkSamples.toList() }.takeIf { it.isNotEmpty() }?.let { "iPhone link kernel (per second): ${it.joinToString(" · ")}" },
             ).joinToString("\n").ifEmpty { null } else null
         }
-        val radioAwake = com.keshav.daptap.applink.RadioAwake(this, engine::log)
         var awakeJob: kotlinx.coroutines.Job? = null
         var swapLinger: kotlinx.coroutines.Job? = null
         engine.onSwapActive = { on ->
@@ -118,7 +117,6 @@ class DapTapApp : Application() {
             wifiWatch?.cancel()
             radioWatch?.cancel()
             awakeJob?.cancel()
-            radioAwake.release()
             // Whether Wi-Fi is on or joined, and whether Wi-Fi Aware is available, decide whether the Apple link can
             // come up at all: on record at both ends of every swap, and every change in between (testing mode).
             scope.launch(Dispatchers.IO) { engine.log("radio at swap ${if (on) "start" else "end"}: ${com.keshav.daptap.diag.RadioState.snapshot(this@DapTapApp)}") }
@@ -141,8 +139,7 @@ class DapTapApp : Application() {
                 appleLink.traffic.reset()
                 appleLink.direct.resetStats()
                 iphoneConnected = false
-                radioAwake.lock()
-                awakeJob = scope.launch(Dispatchers.IO) { keepLinkAwake(radioAwake) }
+                awakeJob = scope.launch(Dispatchers.IO) { keepLinkAwake() }
                 linkSamples.clear()
                 linkSampler = scope.launch(Dispatchers.IO) {
                     val t0 = android.os.SystemClock.elapsedRealtime()
@@ -326,24 +323,19 @@ class DapTapApp : Application() {
 
     /**
      * From the iPhone's connection to the end of the swap: constant small traffic, so the link's radio doesn't doze
-     * while the iPhone's owner decides on Share, and remedies when packets stop arriving anyway (see StallWatch).
+     * while the iPhone's owner decides on Share. A Wi-Fi lock is not the way: in 1.0.50 a low-latency one came with
+     * Samsung keeping wlan0 joined and tearing mosey0 down 1.5 s in, on both taps. Reopening Quick Share mid-swap
+     * rebuilds the link too, and the iPhone never came back.
      */
-    private suspend fun keepLinkAwake(radio: com.keshav.daptap.applink.RadioAwake) {
+    private suspend fun keepLinkAwake() {
         while (!iphoneConnected) kotlinx.coroutines.delay(20)
         val watch = com.keshav.daptap.applink.StallWatch()
-        var wasStalled = false
         var pings = 0; var tickles = 0
         try {
             while (true) {
                 if (engine.pingIphone()) pings++ else { appleLink.direct.tickle(); tickles++ }
-                val remedy = watch.sample(android.os.SystemClock.elapsedRealtime(), appleLink.traffic.totalReceived)
-                if (watch.stalled != wasStalled) {
-                    wasStalled = watch.stalled
-                    engine.log("iPhone link: ${if (wasStalled) "went quiet" else "flowing again"} (${appleLink.traffic.totalReceived} packets in, $pings pings and $tickles tickles out)")
-                }
-                when (remedy) {
-                    1 -> { engine.log("iPhone link: remedy 1, Wi-Fi Aware instant mode"); radio.instantAware() }
-                    2 -> { engine.log("iPhone link: remedy 2, reopening Quick Share"); engine.reopenQuickShare() }
+                if (watch.sample(android.os.SystemClock.elapsedRealtime(), appleLink.traffic.totalReceived)) {
+                    engine.log("iPhone link: ${if (watch.stalled) "went quiet" else "flowing again"} (${appleLink.traffic.totalReceived} packets in, $pings pings and $tickles tickles out)")
                 }
                 kotlinx.coroutines.delay(KEEP_AWAKE_MS)
             }

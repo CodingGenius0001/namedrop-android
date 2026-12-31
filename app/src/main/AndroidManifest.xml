@@ -8,11 +8,6 @@
     <!-- Reads whether Wi-Fi and Wi-Fi Aware (the Apple link) are on, for swaps that fail and the tap log. -->
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
     <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE" />
-    <!-- Keep the Wi-Fi radio awake during a swap (applink.RadioAwake): a Wi-Fi lock, and Wi-Fi Aware. -->
-    <uses-permission android:name="android.permission.WAKE_LOCK" />
-    <uses-permission android:name="android.permission.CHANGE_WIFI_STATE" />
-    <uses-permission android:name="android.permission.NEARBY_WIFI_DEVICES" android:usesPermissionFlags="neverForLocation"
-        tools:targetApi="31" />
     <!-- Granted by DapTap's own Wireless debugging shell (pm grant), so it can switch Wireless debugging on
          to restart the iPhone link helper. Not grantable any other way. -->
     <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS" tools:ignore="ProtectedPermissions" />

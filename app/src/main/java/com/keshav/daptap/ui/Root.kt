@@ -184,15 +184,6 @@ fun DapTapRoot(app: DapTapApp) {
         if (Build.VERSION.SDK_INT >= 33) notifications.launch(Manifest.permission.POST_NOTIFICATIONS)
         else context.openSettings(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
     }
-    // Testing mode only, until it's known to help: lets a stalled swap try Wi-Fi Aware's instant mode (RadioAwake).
-    val nearbyWifi = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
-        app.engine.log("Nearby devices permission: ${if (ok) "allowed" else "not allowed"}")
-    }
-    LaunchedEffect(settings.testingMode, settings.onboarded) {
-        if (Build.VERSION.SDK_INT >= 33 && settings.testingMode && settings.onboarded &&
-            context.checkSelfPermission(Manifest.permission.NEARBY_WIFI_DEVICES) != android.content.pm.PackageManager.PERMISSION_GRANTED)
-            nearbyWifi.launch(Manifest.permission.NEARBY_WIFI_DEVICES)
-    }
     LaunchedEffect(settings.onboarded) {
         if (settings.onboarded && !status.notificationsAllowed && Build.VERSION.SDK_INT >= 33) requestNotifications()
     }

@@ -304,7 +304,8 @@ public class ServerConnectionCandidate implements ServerConnectionProxy, Datagra
         registrationLock.lock();
         try {
             if (!closed) {
-                ServerConnectionImpl connection = serverConnectionFactory.createNewConnection(quicVersion, clientAddress, initialPacket.getSourceConnectionId(), originalDcid, null);
+                // DapTap: a connection that asks the client for small packets.
+                ServerConnectionImpl connection = SmallPacketConnection.create(serverConnectionFactory, quicVersion, clientAddress, initialPacket.getSourceConnectionId(), originalDcid, log);
 
                 // Pass the initial packet for processing, so it is processed on the server thread (enabling thread confinement concurrency strategy)
                 ServerConnectionProxy connectionThread = serverConnectionFactory.createServerConnectionProxy(connection, bufferedInitialPackets, datagramData, metaData);
